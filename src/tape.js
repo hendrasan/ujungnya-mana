@@ -54,24 +54,49 @@ function paintPrint(ctx, v, W, H) {
       ctx.fill()
     }
   }
-  if (v.print === 'fragile') {
-    const tile = (TAU / 3.025) * PX
+  if (v.print === 'teks') {
+    const [big, small] = v.text
+    const tile = (TAU / 3.01) * PX
     ctx.fillStyle = v.ink
     ctx.fillRect(0, H * 0.07, W, H * 0.05)
     ctx.fillRect(0, H * 0.88, W, H * 0.05)
     ctx.textBaseline = 'middle'
     ctx.textAlign = 'center'
     for (let x = tile * 0.2; x < W + tile; x += tile) {
-      ctx.font = `${H * 0.44}px "Archivo Variable", sans-serif`
-      ctx.font = `900 ${H * 0.44}px "Archivo Variable", sans-serif`
-      ctx.fillText('FRAGILE', x, H * 0.4, tile * 0.8)
+      ctx.font = `900 ${H * (big.length > 8 ? 0.34 : 0.44)}px "Archivo Variable", sans-serif`
+      ctx.fillText(big, x, H * 0.4, tile * 0.86)
       ctx.font = `700 ${H * 0.15}px "Archivo Variable", sans-serif`
-      ctx.fillText('JANGAN DIBANTING YA KAK', x, H * 0.735, tile * 0.8)
+      ctx.fillText(small, x, H * 0.735, tile * 0.86)
+    }
+  }
+  if (v.print === 'titik' || v.print === 'kawung') {
+    const rows = v.print === 'titik' ? 4 : 3
+    const cell = (TAU * PX) / (Math.round((TAU * PX * rows) / H) + 0.03)
+    const rowH = H / rows
+    ctx.fillStyle = v.ink
+    for (let i = -1; i * cell < W + cell; i++) for (let j = -1; j <= rows; j++) {
+      const x = i * cell, y = (j + 0.5) * rowH
+      if (v.print === 'titik') {
+        ctx.beginPath(); ctx.arc(x + (j & 1 ? cell / 2 : 0), y, cell * 0.2, 0, TAU); ctx.fill()
+        continue
+      }
+      // Kawung: empat kelopak lonjong menyilang, dengan titik di tengah.
+      for (let q = 0; q < 4; q++) {
+        ctx.save()
+        ctx.translate(x, y); ctx.rotate(Math.PI / 4 + (q * Math.PI) / 2)
+        ctx.fillStyle = v.ink
+        ctx.beginPath(); ctx.ellipse(cell * 0.35, 0, cell * 0.29, cell * 0.17, 0, 0, TAU); ctx.fill()
+        ctx.fillStyle = v.accent
+        ctx.beginPath(); ctx.ellipse(cell * 0.35, 0, cell * 0.15, cell * 0.035, 0, 0, TAU); ctx.fill()
+        ctx.restore()
+      }
+      ctx.fillStyle = v.accent
+      ctx.beginPath(); ctx.arc(x + cell / 2, y, cell * 0.055, 0, TAU); ctx.fill()
     }
   }
 }
 
-function paintSurface(v, color, height, rng, noise) {
+function paintSurface(v, color, height, tipKind, rng, noise) {
   const W = TEX_W, H = Math.round(height * PX)
   const canvas = document.createElement('canvas')
   canvas.width = W; canvas.height = H
@@ -82,13 +107,15 @@ function paintSurface(v, color, height, rng, noise) {
   // Baris 0 = sisi bawah selotip, jadi kanvas dibalik supaya tulisan tidak terbalik.
   ctx.save()
   ctx.translate(0, H); ctx.scale(1, -1)
-  paintPrint(ctx, v, W, H)
+  // Motif digeser acak supaya ujungnya tidak selalu memotong motif di tempat yang sama.
+  ctx.translate(-rng() * W * 0.3, 0)
+  paintPrint(ctx, v, W * 1.4, H)
   ctx.restore()
 
   // Tinggi permukaan (satuan jari-jari). Disimpan float supaya pantulan tidak bertangga.
   const h = new Float32Array(W * H)
   const film = v.relief === 'film', karet = v.relief === 'karet'
-  const kain = v.relief === 'kain', krep = v.relief === 'krep'
+  const kain = v.relief === 'kain', krep = v.relief === 'krep', foil = v.relief === 'foil'
   const streak = new Float32Array(H)
   for (let y = 0; y < H; y++) streak[y] = noise(y * 0.045, 3) * 0.00035 + noise(y * 0.3, 8) * 0.00005
   const wave = film ? 0.0022 : karet ? 0.0014 : 0.0012
@@ -99,6 +126,7 @@ function paintSurface(v, color, height, rng, noise) {
       let z = noise(x * 0.011, y * 0.007) * wave + (film || karet ? streak[y] : 0)
       if (kain) z += sinX[x] * sy * 0.00034 + noise(x * 0.09, y * 0.6) * 0.0003
       if (krep) z += Math.abs(noise(x * 0.17 + noise(x * 0.02, y * 0.03) * 3, y * 0.028)) * -0.0021 + noise(x * 0.5, y * 0.5) * 0.0003
+      if (foil) z += Math.abs(noise(x * 0.02 + y * 0.012, y * 0.024)) * 0.0045 + noise(x * 0.06, y * 0.05) * 0.0005
       if (karet) z += noise(x * 0.4, y * 0.4) * 0.00005
       h[y * W + x] = z
     }
@@ -115,18 +143,34 @@ function paintSurface(v, color, height, rng, noise) {
     }
   }
 
-  // Pengecoh: jauh dari ujung asli, dan tidak ada yang berupa tepi tajam selebar selotip.
-  const spots = [0.6, 1.45, 2.3, 3.15, 4.0, 4.85, 5.65].map((p) => p + rng.range(-0.2, 0.2))
+  // Pengecoh, semuanya jauh dari ujung asli. Aturan yang adil: hanya ujung asli yang
+  // tepinya tajam dan utuh dari sisi atas sampai sisi bawah.
+  const COUNT = 10
+  const spots = Array.from({ length: COUNT }, (_, i) => 0.5 + (i * (TAU - 1)) / (COUNT - 1) + rng.range(-0.12, 0.12))
   spots.sort(() => rng() - 0.5)
-  const ridges = 2 + Math.floor(rng() * 2)
   spots.forEach((phi, i) => {
-    if (i < ridges) {
+    if (i < 3) {
+      // Ujung palsu: bentuk dan gelapnya sama dengan ujung asli, tapi hilang sebelum sampai ke satu sisi.
+      const fake = makeTip(tipKind, rng, noise)
+      const reach = rng.range(0.68, 0.84), fromTop = rng() < 0.5
+      for (let y = 0; y < H; y++) {
+        const t = fromTop ? 1 - y / H : y / H
+        const k = 1 - smooth(reach - 0.14, reach, t)
+        if (k <= 0) continue
+        const x0 = (phi + fake(y / H)) * PX
+        for (let x = Math.floor(x0); x < x0 + 90; x++) h[y * W + x] += k * v.step * 0.5 * smooth(-1, 3, x - x0) * (1 - smooth(10, 90, x - x0))
+        for (let d = 0; d < 9; d++) {
+          ctx.fillStyle = `rgba(0,0,0,${k * v.shadow * Math.exp(-d / 3)})`
+          ctx.fillRect(x0 - d - 1, y, 1, 1)
+        }
+      }
+    } else if (i < 6) {
       // Tonjolan lembut dari lapisan di bawahnya, selebar selotip.
-      const w = rng.range(0.012, 0.022) * PX
+      const w = rng.range(0.01, 0.02) * PX
       line(phi, 0, 1, rng.range(-0.1, 0.1), 0.012, (y, x0) => {
         for (let x = Math.floor(x0 - w * 3); x < x0 + w * 3; x++) h[y * W + x] += 0.0035 * Math.exp(-(((x - x0) / w) ** 2))
       })
-    } else if (i < 6) {
+    } else {
       // Kerutan tajam yang putus di tengah jalan.
       const y0 = rng() < 0.5 ? 0 : rng.range(0.1, 0.4)
       const y1 = y0 === 0 ? rng.range(0.4, 0.75) : 1
@@ -136,7 +180,7 @@ function paintSurface(v, color, height, rng, noise) {
           const d = x - x0
           h[y * W + x] += k * depth * (d < 0 ? smooth(-5, 0, d) : 1 - smooth(0, 26, d))
         }
-        ctx.fillStyle = `rgba(0,0,0,${0.3 * k * v.shadow})`
+        ctx.fillStyle = `rgba(0,0,0,${0.6 * k * v.shadow})`
         ctx.fillRect(x0 - 3, y, 3, 1)
       })
     }
@@ -236,7 +280,8 @@ export function createTape(seed) {
   const height = rng.range(...variant.height)
   const coreR = rng.range(...variant.coreR)
   const size = rng.range(...variant.size)
-  const tip = makeTip(rng.pick(variant.tips), rng, noise)
+  const tipKind = rng.pick(variant.tips)
+  const tip = makeTip(tipKind, rng, noise)
   const thick = variant.step
   const radius = (phi) => 1 - (thick * phi) / TAU
 
@@ -251,7 +296,7 @@ export function createTape(seed) {
     return m
   }
 
-  const { map, normalMap } = paintSurface(variant, color, height, rng, noise)
+  const { map, normalMap } = paintSurface(variant, color, height, tipKind, rng, noise)
   const sideMap = paintSide(color, rng)
   const coreMap = paintCardboard(variant.core, rng)
   ;[map, normalMap, sideMap, coreMap].forEach(keep)

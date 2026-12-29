@@ -7,7 +7,7 @@ import { sound, unlock, thud, wrong, rip } from './sound.js'
 import { drawLabel, composeShare, rankFor, fmt } from './label.js'
 
 const PENALTY = 2000
-const HINT_AT = 14000
+const HINT_AT = 18000
 const $ = (id) => document.getElementById(id)
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 const store = {
@@ -287,7 +287,7 @@ function frame(now) {
     const wait = now - startedAt - HINT_AT
     if (wait > 0) {
       if (!tape.hinted) { tape.hinted = true; $('note').textContent = 'Petunjuk: ujungnya mulai ngelupas dikit' }
-      tape.setPeel(Math.min(1, wait / 2000) * (0.17 + (calm ? 0 : 0.05 * Math.sin(now / 160))))
+      tape.setPeel(Math.min(1, wait / 2000) * (0.36 + (calm ? 0 : 0.07 * Math.sin(now / 160))))
     }
   } else if (state === 'won') {
     // Putar ujung ke depan, lalu kelupas.
