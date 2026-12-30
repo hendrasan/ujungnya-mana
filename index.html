@@ -20,7 +20,7 @@
 
   <main id="title">
     <h1>Ujungnya Mana?</h1>
-    <p id="challenge">Selotipnya ada, ujungnya hilang. Putar gulungannya, tap ujungnya, lalu tarik lurus sampai lepas.</p>
+    <p id="challenge">Selotipnya ada, ujungnya hilang. Putar gulungannya, tap ujungnya, lalu tarik ikuti garisnya.</p>
     <button id="start" class="tape">Mulai</button>
   </main>
 
@@ -29,6 +29,10 @@
     <div id="time" role="timer">0,0</div>
     <div id="note" role="status"></div>
   </section>
+  <svg id="guide" aria-hidden="true">
+    <path class="lane" /><path class="center" /><path class="trace" />
+    <g class="knob"><circle r="24" /><path d="M7 0H-8M-2 -6L-8 0L-2 6" /></g>
+  </svg>
   <div id="penalty" aria-hidden="true">+3 detik</div>
 
   <section id="result" inert aria-label="Hasil">

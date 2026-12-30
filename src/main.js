@@ -10,7 +10,6 @@ const PENALTY = 3000
 const HINT_AT = 20000
 // Tarikan
 const PULL_FROM = 0.6, PULL_TO = 2.4 // panjang selotip yang lepas, di awal dan di akhir
-const PULL_FAST = 3, PULL_SLOW = 5 // detik untuk satu tarikan penuh, tercepat dan terlambat
 const ATTACH = 1.5 // arah titik lepas di gulungan; selotip menjulur ke kiri
 const SKEW = 0.3 // kemiringan selotip saat skew = 1
 const $ = (id) => document.getElementById(id)
@@ -83,7 +82,7 @@ function applyLayout(snap) {
   const target = {
     title: wide ? { x: 0.23, y: 0.02, fitW: 0.46, fitH: 0.72 } : { x: 0, y: 0.06, fitW: 0.86, fitH: 0.5 },
     result: wide ? { x: -0.12, y: 0.02, fitW: 0.32, fitH: 0.5 } : { x: 0.13, y: -0.24, fitW: 0.62, fitH: 0.36 },
-    pull: wide ? { x: 0.13, y: 0.04, fitW: 0.5, fitH: 0.72 } : { x: 0.15, y: 0.03, fitW: 0.68, fitH: 0.6 },
+    pull: wide ? { x: 0.1, y: -0.09, fitW: 0.42, fitH: 0.56 } : { x: 0.15, y: -0.08, fitW: 0.68, fitH: 0.6 },
   }[state === 'won' ? 'pull' : state] ?? { x: 0, y: 0.05, fitW: 1.02, fitH: 0.86 }
   Object.assign(layout, target)
   if (snap) Object.assign(view, target)
@@ -138,46 +137,66 @@ function popPenalty(px, py) {
   f.classList.remove('pop'); void f.offsetWidth; f.classList.add('pop')
 }
 
-// Ujung ketemu: waktu berhenti. Sekarang tarik ke kiri sambil menahan supaya tidak mencong.
+// Ujung ketemu: waktu berhenti. Sekarang tarik ke kiri mengikuti garis di layar.
 function grab() {
   const ms = Math.round(elapsed() / 10) * 10
   rip()
   navigator.vibrate?.(20)
   spinVel = 0
   elevTarget = 0.42
-  // len: 0..1 sejauh mana tertarik. want: ditarik tangan. steer: koreksi naik/turun.
-  // skew: mencong ke atas (+) atau ke bawah (-). error: jumlah mencong sepanjang tarikan.
-  pull = { ms, len: 0, want: 0, steer: 0, skew: 0, error: 0, peel: 0, tick: 0 }
+  // len: 0..1 sejauh mana tertarik. y: posisi tangan dari garis tengah (piksel, ke bawah positif).
+  // skew: melenceng dari garis, ke atas (+) atau ke bawah (-). error: jumlah melenceng sepanjang tarikan.
+  pull = { ms, len: 0, y: 0, skew: 0, shown: 0, error: 0, peel: 0, tick: 0, trace: [] }
+  drawGuide()
   setState('pull')
   $('tape-name').textContent = `Ketemu dalam ${fmt(ms)} detik. Kerapian:`
   $('time').textContent = '100%'
-  $('note').textContent = '← Tarik ke kiri, tahan biar lurus'
+  $('note').textContent = 'Tarik bulatannya ke kiri, ikuti garis'
 }
 
-// Rata-rata mencong 0,12 masih dianggap sempurna; 0,7 ke atas nilainya nol.
-const neatness = () => Math.round(100 * Math.max(0, Math.min(1, 1 - (pull.error / Math.max(pull.len, 0.15) - 0.12) / 0.58)))
+// Rata-rata melenceng 0,05 (sekitar 3 piksel) masih dianggap sempurna; 0,5 ke atas nilainya nol.
+const neatness = () => Math.round(100 * Math.max(0, Math.min(1, 1 - (pull.error / Math.max(pull.len, 0.1) - 0.05) / 0.45)))
 
-// Jarak geser untuk tarikan penuh, dan untuk melawan mencong sebesar 1.
-const pullPx = () => Math.min(stage.pixelsPerUnit() * 1.7, innerWidth * 0.55)
-const steerPx = () => Math.min(80, innerHeight * 0.1)
+// Letak garis di layar: mulai dari kanan, w = panjang tarikan penuh, h = tinggi satu gelombang.
+function lane() {
+  const w = Math.min(innerWidth * 0.72, 620)
+  return { x: (innerWidth + w) / 2, y: innerHeight * 0.77, w, h: Math.min(64, innerHeight * 0.075) }
+}
+const guideY = (len) => tape.guide(len) * lane().h
 
-function updatePull(dt, now) {
-  const p = pull
-  if (keys.has('ArrowLeft')) p.want = Math.min(1, p.len + 0.1)
-  if (keys.has('ArrowUp')) p.steer += dt * 3.5
-  if (keys.has('ArrowDown')) p.steer -= dt * 3.5
-  // Sekali mulai, tarikan jalan terus sampai lepas: tidak bisa berhenti untuk meluruskan dulu.
-  if (p.len > 0 || p.want > 0.03) {
-    const step = Math.min(1 - p.len, Math.max(dt / PULL_SLOW, Math.min(p.want - p.len, dt / PULL_FAST)))
-    p.len += step
-    const aim = Math.max(-1.3, Math.min(1.3, tape.drift(p.len) + p.steer))
-    p.skew += (aim - p.skew) * (1 - Math.exp(-dt * 12))
-    p.error += Math.abs(p.skew) * step
-    if (now - p.tick > 45) { p.tick = now; crackle(p.len) }
-    $('time').textContent = `${neatness()}%`
-    $('note').textContent = Math.abs(p.skew) < 0.3 ? 'Lurus, tahan terus' : p.skew > 0 ? 'Mencong ke atas, turunin! ↓' : 'Mencong ke bawah, naikin! ↑'
+function drawGuide() {
+  const g = lane(), q = (sel) => document.querySelector(`#guide ${sel}`)
+  const pts = Array.from({ length: 61 }, (_, i) => `${g.x - (g.w * i) / 60} ${g.y + guideY(i / 60)}`)
+  for (const sel of ['.lane', '.center']) q(sel).setAttribute('d', `M${pts.join('L')}`)
+  q('.trace').setAttribute('d', pull.trace.length > 1 ? `M${pull.trace.map(([l, y]) => `${g.x - g.w * l} ${g.y + y}`).join('L')}` : '')
+  q('.knob').setAttribute('transform', `translate(${g.x - g.w * pull.len} ${g.y + pull.y})`)
+}
+
+// Tangan pindah ke (len, y). Selotip tidak bisa balik, jadi hanya gerakan maju yang dinilai.
+function pullTo(len, y) {
+  const p = pull, from = p.len, y0 = p.y
+  len = Math.max(from, Math.min(1, len))
+  // Dinilai per potongan kecil, supaya tarikan secepat apa pun tetap adil.
+  const n = Math.ceil((len - from) * 200)
+  for (let i = 1; i <= n; i++) {
+    const l = from + ((len - from) * i) / n, yi = y0 + ((y - y0) * i) / n
+    p.skew = Math.max(-1.3, Math.min(1.3, (guideY(l) - yi) / lane().h))
+    p.error += (Math.abs(p.skew) * (len - from)) / n
+    p.trace.push([l, yi])
+    tape.recordTear(PULL_FROM + (PULL_TO - PULL_FROM) * l, p.skew * 1.4)
   }
-  if (p.len >= 0.9999) win()
+  p.len = len
+  p.y = y
+  if (n && performance.now() - p.tick > 45) { p.tick = performance.now(); crackle(len) }
+  if (p.len > 0) $('time').textContent = `${neatness()}%`
+  drawGuide()
+  if (p.len >= 0.995) win()
+}
+
+function updatePull(dt) {
+  const dy = (keys.has('ArrowDown') - keys.has('ArrowUp')) * dt * 160
+  const dl = keys.has('ArrowLeft') ? dt * 0.3 : 0
+  if (dl || dy) pullTo(pull.len + dl, pull.y + dy)
 }
 
 function win() {
@@ -261,14 +280,13 @@ let drag = null
 canvas.addEventListener('pointerdown', (e) => {
   if (drag || !['play', 'pull', 'result'].includes(state)) return
   canvas.setPointerCapture(e.pointerId)
-  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: e.timeStamp, moved: false, len: pull?.len, steer: pull?.steer }
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: e.timeStamp, moved: false, len: pull?.len, y1: pull?.y }
   spinVel = 0
 })
 canvas.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id) return
   if (state === 'pull') {
-    pull.want = Math.min(1, drag.len + (drag.x0 - e.clientX) / pullPx())
-    pull.steer = drag.steer + (drag.y0 - e.clientY) / steerPx()
+    pullTo(drag.len + (drag.x0 - e.clientX) / lane().w, drag.y1 + e.clientY - drag.y0)
     return
   }
   if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 8) return
@@ -284,8 +302,7 @@ canvas.addEventListener('pointerup', (e) => {
   if (!drag || e.pointerId !== drag.id) return
   const d = drag
   drag = null
-  if (state === 'pull') pull.want = pull.len
-  else if (d.moved) { if (e.timeStamp - d.t > 80) spinVel = 0 }
+  if (d.moved) { if (e.timeStamp - d.t > 80) spinVel = 0 }
   else if (state === 'play') tap(e.clientX, e.clientY)
 })
 canvas.addEventListener('pointercancel', () => { drag = null })
@@ -315,7 +332,7 @@ function syncMute() {
 }
 sound.muted = store.get('muted') === '1'
 syncMute()
-addEventListener('resize', () => { stage.resize(); applyLayout(true) })
+addEventListener('resize', () => { stage.resize(); applyLayout(true); if (state === 'pull') drawGuide() })
 addEventListener('hashchange', () => location.reload())
 
 // ---------- Loop ----------
@@ -352,20 +369,20 @@ function frame(now) {
       tape.setPeel(Math.min(1, wait / 2000) * (0.36 + (calm ? 0 : 0.07 * Math.sin(now / 160))))
     }
   } else if (state === 'pull') {
-    updatePull(dt, now)
+    updatePull(dt)
   } else if (state === 'won') {
-    pull.skew *= Math.exp(-dt * 5)
+    pull.skew = 0
     if (t > 0.9) showResult()
   }
 
   if (pull) {
     // Titik lepas selalu di arah yang sama, jadi gulungan ikut berputar saat ditarik.
+    pull.shown += (pull.skew - pull.shown) * (1 - Math.exp(-dt * (state === 'won' ? 5 : 12)))
     pull.peel += (PULL_FROM + (PULL_TO - PULL_FROM) * pull.len - pull.peel) * (1 - Math.exp(-dt * 14))
     if (state !== 'result') {
       const goal = -pull.peel - ATTACH
       spin += Math.atan2(Math.sin(goal - spin), Math.cos(goal - spin)) * (1 - Math.exp(-dt * 12))
-      tape.recordTear(pull.peel, pull.skew)
-      tape.setPeel(pull.peel, 1.05, pull.skew * SKEW)
+      tape.setPeel(pull.peel, 1.05, pull.shown * SKEW)
     }
     lifted += ((state === 'pull' ? 0.6 : 0) - lifted) * k
     setHeight(lifted)

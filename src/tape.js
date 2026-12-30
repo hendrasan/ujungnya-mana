@@ -474,13 +474,13 @@ export function createTape(seed) {
   }
   setPeel(0)
 
-  // Arah mencong saat ditarik, 0..1 sepanjang tarikan. Tanpa koreksi, tarikannya pasti berantakan. Ikut seed supaya tantangan antar teman adil.
+  // Bentuk garis yang harus diikuti saat menarik, 0..1 dari kanan ke kiri. Ikut seed supaya tantangan antar teman adil.
   const f1 = rng.range(0.5, 0.65), f2 = rng.range(1.5, 2), p1 = rng.range(0, TAU), p2 = rng.range(0, TAU)
   const drift = (len) => smooth(0, 0.18, len) *
     (1.1 * Math.sin(len * TAU * f1 + p1) + 0.2 * Math.sin(len * TAU * f2 + p2))
 
   return {
-    drift, recordTear,
+    guide: drift, recordTear,
     seed, variant, group, setPeel,
     halfHeight: (height / 2 + lip) * size,
     radius: size,
