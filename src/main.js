@@ -1,4 +1,5 @@
 import '@fontsource-variable/archivo/wdth.css'
+import { inject } from '@vercel/analytics'
 import './style.css'
 import { createStage } from './stage.js'
 import { createTape, pickVariant } from './tape.js'
@@ -413,6 +414,9 @@ async function boot() {
   setTimeout(() => { if (!next && state === 'title') prepareNext(challenge?.seed ?? freshSeed(tape.variant.id)) }, 300)
 }
 boot()
+
+// Hitung kunjungan di Vercel. Tidak jalan saat npm run dev.
+if (import.meta.env.PROD) inject()
 
 if (import.meta.env.DEV) {
   window.__game = {
