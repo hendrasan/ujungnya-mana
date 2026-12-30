@@ -3,11 +3,16 @@ import './style.css'
 import { createStage } from './stage.js'
 import { createTape, pickVariant } from './tape.js'
 import { randomSeed } from './rng.js'
-import { sound, unlock, thud, wrong, rip } from './sound.js'
-import { drawLabel, composeShare, rankFor, fmt } from './label.js'
+import { sound, unlock, thud, wrong, rip, crackle, done } from './sound.js'
+import { drawLabel, composeShare, rankFor, scoreFor, fmt } from './label.js'
 
-const PENALTY = 2000
-const HINT_AT = 18000
+const PENALTY = 3000
+const HINT_AT = 20000
+// Tarikan
+const PULL_FROM = 0.6, PULL_TO = 2.4 // panjang selotip yang lepas, di awal dan di akhir
+const PULL_FAST = 3, PULL_SLOW = 5 // detik untuk satu tarikan penuh, tercepat dan terlambat
+const ATTACH = 1.5 // arah titik lepas di gulungan; selotip menjulur ke kiri
+const SKEW = 0.3 // kemiringan selotip saat skew = 1
 const $ = (id) => document.getElementById(id)
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 const store = {
@@ -19,7 +24,7 @@ const canvas = $('stage')
 const stage = createStage(canvas)
 const { view } = stage
 
-let state = 'title' // title -> intro -> play -> won -> result
+let state = 'title' // title -> intro -> play -> pull -> won -> result
 let tape = null // gulungan di layar
 let next = null // gulungan berikutnya, disiapkan lebih dulu supaya Mulai terasa instan
 let challenge = readChallenge()
@@ -27,18 +32,20 @@ let spin = 0, spinVel = 0
 let elevTarget = view.elev
 let clock = 0 // waktu mulai fase sekarang
 let startedAt = 0, misses = 0
+let pull = null // tarikan yang sedang jalan
+let lifted = 0 // gulungan diangkat dari meja selama ditarik
 let shake = 0
 let result = null, shareFile = null
 const layout = { x: 0, y: 0, fitW: 0.8, fitH: 0.6 }
 
-// ---------- Tantangan lewat link: #seed.waktu ----------
+// ---------- Tantangan lewat link: #seed-skor ----------
 function readChallenge() {
-  const m = /^#([0-9a-z]{1,5})\.(\d{1,6})$/.exec(location.hash)
+  const m = /^#([0-9a-z]{1,5})-(\d{1,4})$/.exec(location.hash)
   if (!m) return null
   const seed = parseInt(m[1], 36)
-  return seed > 0 && seed <= 0xffffff ? { seed, ms: Number(m[2]) * 10 } : null
+  return seed > 0 && seed <= 0xffffff ? { seed, score: Math.min(1000, Number(m[2])) } : null
 }
-const challengeUrl = (r) => `${location.origin}${location.pathname}#${r.seed.toString(36)}.${Math.round(r.ms / 10)}`
+const challengeUrl = (r) => `${location.origin}${location.pathname}#${r.seed.toString(36)}-${r.score}`
 
 function freshSeed(avoid) {
   let s
@@ -55,6 +62,8 @@ function mount(t) {
   document.querySelector('meta[name=theme-color]').content = t.variant.bg
   stage.scene.add(t.group)
   view.lift = t.halfHeight * 0.9
+  pull = null
+  lifted = 0
   setHeight(0)
 }
 
@@ -73,8 +82,9 @@ function applyLayout(snap) {
   const wide = innerWidth > innerHeight * 1.1
   const target = {
     title: wide ? { x: 0.23, y: 0.02, fitW: 0.46, fitH: 0.72 } : { x: 0, y: 0.06, fitW: 0.86, fitH: 0.5 },
-    result: wide ? { x: -0.22, y: 0.02, fitW: 0.5, fitH: 0.68 } : { x: 0, y: -0.23, fitW: 0.68, fitH: 0.4 },
-  }[state] ?? { x: 0, y: 0.05, fitW: 1.02, fitH: 0.86 }
+    result: wide ? { x: -0.12, y: 0.02, fitW: 0.32, fitH: 0.5 } : { x: 0.13, y: -0.24, fitW: 0.62, fitH: 0.36 },
+    pull: wide ? { x: 0.13, y: 0.04, fitW: 0.5, fitH: 0.72 } : { x: 0.15, y: 0.03, fitW: 0.68, fitH: 0.6 },
+  }[state === 'won' ? 'pull' : state] ?? { x: 0, y: 0.05, fitW: 1.02, fitH: 0.86 }
   Object.assign(layout, target)
   if (snap) Object.assign(view, target)
 }
@@ -103,7 +113,7 @@ function start() {
   elevTarget = 0.5
   $('time').textContent = '0,0'
   $('tape-name').textContent = tape.name
-  $('note').textContent = challenge ? `Geser, lalu tap ujungnya. Kalahkan ${fmt(challenge.ms)} detik` : 'Geser untuk memutar, tap ujungnya'
+  $('note').textContent = challenge ? `Geser, lalu tap ujungnya. Kalahkan ${challenge.score} poin` : 'Geser untuk memutar, tap ujungnya'
   setState('intro')
 }
 
@@ -113,47 +123,93 @@ function tap(px, py) {
   const hit = stage.pick(px, py, tape.group.children)
   if (!hit) return
   const onSurface = stage.pick(px, py, tape.pickables)
-  if (onSurface && onSurface.distanceTo(hit) < 0.03 && tape.isTip(hit)) return win()
+  if (onSurface && onSurface.distanceTo(hit) < 0.03 && tape.isTip(hit)) return grab()
   misses++
   shake = 1
   wrong()
   navigator.vibrate?.(60)
+  popPenalty(px, py)
+  $('note').textContent = 'Bukan itu, +3 detik'
+}
+
+function popPenalty(px, py) {
   const f = $('penalty')
   f.style.left = `${px}px`; f.style.top = `${py}px`
   f.classList.remove('pop'); void f.offsetWidth; f.classList.add('pop')
-  $('note').textContent = 'Bukan itu, +2 detik'
+}
+
+// Ujung ketemu: waktu berhenti. Sekarang tarik ke kiri sambil menahan supaya tidak mencong.
+function grab() {
+  const ms = Math.round(elapsed() / 10) * 10
+  rip()
+  navigator.vibrate?.(20)
+  spinVel = 0
+  elevTarget = 0.42
+  // len: 0..1 sejauh mana tertarik. want: ditarik tangan. steer: koreksi naik/turun.
+  // skew: mencong ke atas (+) atau ke bawah (-). error: jumlah mencong sepanjang tarikan.
+  pull = { ms, len: 0, want: 0, steer: 0, skew: 0, error: 0, peel: 0, tick: 0 }
+  setState('pull')
+  $('tape-name').textContent = `Ketemu dalam ${fmt(ms)} detik. Kerapian:`
+  $('time').textContent = '100%'
+  $('note').textContent = '← Tarik ke kiri, tahan biar lurus'
+}
+
+// Rata-rata mencong 0,12 masih dianggap sempurna; 0,7 ke atas nilainya nol.
+const neatness = () => Math.round(100 * Math.max(0, Math.min(1, 1 - (pull.error / Math.max(pull.len, 0.15) - 0.12) / 0.58)))
+
+// Jarak geser untuk tarikan penuh, dan untuk melawan mencong sebesar 1.
+const pullPx = () => Math.min(stage.pixelsPerUnit() * 1.7, innerWidth * 0.55)
+const steerPx = () => Math.min(80, innerHeight * 0.1)
+
+function updatePull(dt, now) {
+  const p = pull
+  if (keys.has('ArrowLeft')) p.want = Math.min(1, p.len + 0.1)
+  if (keys.has('ArrowUp')) p.steer += dt * 3.5
+  if (keys.has('ArrowDown')) p.steer -= dt * 3.5
+  // Sekali mulai, tarikan jalan terus sampai lepas: tidak bisa berhenti untuk meluruskan dulu.
+  if (p.len > 0 || p.want > 0.03) {
+    const step = Math.min(1 - p.len, Math.max(dt / PULL_SLOW, Math.min(p.want - p.len, dt / PULL_FAST)))
+    p.len += step
+    const aim = Math.max(-1.3, Math.min(1.3, tape.drift(p.len) + p.steer))
+    p.skew += (aim - p.skew) * (1 - Math.exp(-dt * 12))
+    p.error += Math.abs(p.skew) * step
+    if (now - p.tick > 45) { p.tick = now; crackle(p.len) }
+    $('time').textContent = `${neatness()}%`
+    $('note').textContent = Math.abs(p.skew) < 0.3 ? 'Lurus, tahan terus' : p.skew > 0 ? 'Mencong ke atas, turunin! ↓' : 'Mencong ke bawah, naikin! ↑'
+  }
+  if (p.len >= 0.9999) win()
 }
 
 function win() {
-  const ms = Math.round(elapsed() / 10) * 10
-  result = { ms, misses, seed: tape.seed, tapeName: tape.name }
+  const { ms } = pull, neat = neatness()
+  const score = scoreFor(ms, neat)
+  result = { ms, neat, score, misses, seed: tape.seed, tapeName: tape.name }
   if (challenge) {
-    const diff = challenge.ms - ms
-    result.versus = diff > 0 ? `Menang ${fmt(diff)} detik dari temanmu` : diff < 0 ? `Kalah ${fmt(-diff)} detik dari temanmu` : 'Seri sama temanmu'
+    const diff = score - challenge.score
+    result.versus = diff > 0 ? `Menang ${diff} poin dari temanmu!` : diff < 0 ? `Kalah ${-diff} poin dari temanmu.` : 'Seri sama temanmu.'
   }
-  const best = Number(store.get('best')) || Infinity
-  result.isBest = ms < best
-  if (result.isBest) store.set('best', ms)
-  result.best = Math.min(best, ms)
-  $('time').textContent = fmt(ms)
-  $('note').textContent = 'Ketemu!'
-  rip()
+  const best = Number(store.get('best-skor')) || 0
+  result.isBest = score > best
+  if (result.isBest) store.set('best-skor', score)
+  result.best = Math.max(best, score)
+  $('note').textContent = neat >= 85 ? 'Mulus!' : neat >= 60 ? 'Lumayan rapi' : neat >= 30 ? 'Yah, mencong' : 'Waduh, berantakan'
+  done()
   navigator.vibrate?.([20, 30, 60])
-  spinVel = 0
+  drag = null
   setState('won')
 }
 
 function showResult() {
   const label = drawLabel(result)
-  const [, rank, quip] = rankFor(result.ms / 1000)
+  const [, rank, quip] = rankFor(result.score)
   label.setAttribute('role', 'img')
-  label.setAttribute('aria-label', `${result.tapeName}: ${fmt(result.ms)} detik. ${rank}. ${quip} ${result.versus ?? ''}`)
+  label.setAttribute('aria-label', `${result.tapeName}: ${result.score} poin. Nemu ujung ${fmt(result.ms)} detik, tarikan ${result.neat}% rapi. ${rank}. ${quip} ${result.versus ?? ''}`)
   $('label').replaceChildren(label)
-  $('best').textContent = result.isBest ? 'Rekor baru kamu!' : `Rekor kamu: ${fmt(result.best)} detik`
+  $('best').textContent = result.isBest ? 'Rekor baru kamu!' : `Rekor kamu: ${result.best} poin`
   $('share').textContent = 'Bagikan'
-  const photo = stage.snapshot(1080, 1350, { x: 0, y: -0.24, fitW: 0.74, fitH: 0.46 })
+  const photo = stage.snapshot(1080, 1350, { x: 0.14, y: -0.25, fitW: 0.66, fitH: 0.42 })
   composeShare(photo, label, location.host).toBlob((b) => {
-    if (b) shareFile = new File([b], `ujung-selotip-${fmt(result.ms).replace(',', '.')}.png`, { type: 'image/png' })
+    if (b) shareFile = new File([b], `ujung-selotip-${result.score}.png`, { type: 'image/png' })
   }, 'image/png')
   setState('result')
   $('share').focus({ preventScroll: true })
@@ -162,7 +218,7 @@ function showResult() {
 }
 
 // ---------- Share ----------
-const shareText = () => `Aku nemu ujung ${result.tapeName.toLowerCase()} dalam ${fmt(result.ms)} detik. Gelar: ${rankFor(result.ms / 1000)[1]}. Coba kalahin:`
+const shareText = () => `${result.score} poin! Nemu ujung ${result.tapeName.toLowerCase()} dalam ${fmt(result.ms)} detik, tarikan ${result.neat}% rapi. Gelar: ${rankFor(result.score)[1]}. Coba kalahin:`
 
 function flash(btn, msg) {
   const old = btn.dataset.text ??= btn.textContent
@@ -203,13 +259,18 @@ function save() {
 // ---------- Kontrol ----------
 let drag = null
 canvas.addEventListener('pointerdown', (e) => {
-  if (drag || (state !== 'play' && state !== 'result')) return
+  if (drag || !['play', 'pull', 'result'].includes(state)) return
   canvas.setPointerCapture(e.pointerId)
-  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: e.timeStamp, moved: false }
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: e.timeStamp, moved: false, len: pull?.len, steer: pull?.steer }
   spinVel = 0
 })
 canvas.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id) return
+  if (state === 'pull') {
+    pull.want = Math.min(1, drag.len + (drag.x0 - e.clientX) / pullPx())
+    pull.steer = drag.steer + (drag.y0 - e.clientY) / steerPx()
+    return
+  }
   if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 8) return
   drag.moved = true
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y, dt = Math.max(1, e.timeStamp - drag.t)
@@ -223,7 +284,8 @@ canvas.addEventListener('pointerup', (e) => {
   if (!drag || e.pointerId !== drag.id) return
   const d = drag
   drag = null
-  if (d.moved) { if (e.timeStamp - d.t > 80) spinVel = 0 }
+  if (state === 'pull') pull.want = pull.len
+  else if (d.moved) { if (e.timeStamp - d.t > 80) spinVel = 0 }
   else if (state === 'play') tap(e.clientX, e.clientY)
 })
 canvas.addEventListener('pointercancel', () => { drag = null })
@@ -289,14 +351,25 @@ function frame(now) {
       if (!tape.hinted) { tape.hinted = true; $('note').textContent = 'Petunjuk: ujungnya mulai ngelupas dikit' }
       tape.setPeel(Math.min(1, wait / 2000) * (0.36 + (calm ? 0 : 0.07 * Math.sin(now / 160))))
     }
+  } else if (state === 'pull') {
+    updatePull(dt, now)
   } else if (state === 'won') {
-    // Putar ujung ke depan, lalu kelupas.
-    const goal = -Math.PI * 0.42
-    const diff = Math.atan2(Math.sin(goal - spin), Math.cos(goal - spin))
-    spin += diff * k
-    elevTarget = 0.62
-    tape.setPeel(1.12 * ease(Math.min(1, t / 0.8)))
-    if (t > 1.15) showResult()
+    pull.skew *= Math.exp(-dt * 5)
+    if (t > 0.9) showResult()
+  }
+
+  if (pull) {
+    // Titik lepas selalu di arah yang sama, jadi gulungan ikut berputar saat ditarik.
+    pull.peel += (PULL_FROM + (PULL_TO - PULL_FROM) * pull.len - pull.peel) * (1 - Math.exp(-dt * 14))
+    if (state !== 'result') {
+      const goal = -pull.peel - ATTACH
+      spin += Math.atan2(Math.sin(goal - spin), Math.cos(goal - spin)) * (1 - Math.exp(-dt * 12))
+      tape.recordTear(pull.peel, pull.skew)
+      tape.setPeel(pull.peel, 1.05, pull.skew * SKEW)
+    }
+    lifted += ((state === 'pull' ? 0.6 : 0) - lifted) * k
+    setHeight(lifted)
+    view.lift = tape.halfHeight * 0.9 + lifted
   }
 
   if (!drag) { spin += spinVel * dt; spinVel *= Math.exp(-dt * 3.2) }
@@ -315,7 +388,7 @@ async function boot() {
     new Promise((r) => setTimeout(r, 2000)),
   ]).catch(() => {})
   mount(createTape(freshSeed()))
-  if (challenge) $('challenge').textContent = `Temanmu nemu ujungnya dalam ${fmt(challenge.ms)} detik. Gulungannya sama persis. Berani?`
+  if (challenge) $('challenge').textContent = `Temanmu dapat ${challenge.score} poin. Gulungannya sama persis. Berani?`
   setState('title')
   applyLayout(true)
   requestAnimationFrame(frame)
@@ -326,7 +399,7 @@ boot()
 
 if (import.meta.env.DEV) {
   window.__game = {
-    get state() { return state }, get tape() { return tape }, get result() { return result }, get shareFile() { return shareFile },
+    get state() { return state }, get tape() { return tape }, get result() { return result }, get pull() { return pull }, get shareFile() { return shareFile },
     set spin(v) { spin = v }, get spin() { return spin },
     load(seed) { next?.dispose(); next = createTape(seed) },
     stage,

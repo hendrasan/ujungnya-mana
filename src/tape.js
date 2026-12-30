@@ -5,9 +5,9 @@ import { VARIANTS } from './variants.js'
 // Permukaan luar adalah satu spiral. phi = 0 di ujung selotip dan bertambah menjauhi ujung.
 // Bagian phi 0..FLAP adalah lidah yang bisa terkelupas; sisanya gulungan yang diam.
 const TAU = Math.PI * 2
-const FLAP = 1.25
+const FLAP = 2.6
 const PHI_MAX = TAU + FLAP
-const TEX_W = 4096
+const TEX_W = 4864
 const PX = TEX_W / PHI_MAX // piksel tekstur per satuan panjang
 const ROWS = 64
 const BEVEL = 0.006
@@ -158,48 +158,44 @@ function paintSurface(v, color, height, rng, noise) {
     }
   }
 
-  // Pengecoh, semuanya jauh dari ujung asli. Aturan yang adil: hanya ujung asli yang
-  // tepinya tajam dan utuh dari sisi atas sampai sisi bawah.
-  const COUNT = 11
-  const spots = Array.from({ length: COUNT }, (_, i) => 0.95 + (i * (TAU - 1.6)) / (COUNT - 1) + rng.range(-0.12, 0.12))
-  spots.sort(() => rng() - 0.5)
-  spots.forEach((phi, i) => {
-    if (i < 4) {
-      // Ujung palsu: bentuknya dari pilihan yang sama dan segelap ujung asli, tapi hilang sebelum sampai ke satu sisi.
-      const fake = makeTip(rng.pick(v.tips), height, rng, noise), mid = fake(0.5)
-      const reach = rng.range(0.68, 0.84), fromTop = rng() < 0.5
-      for (let y = 0; y < H; y++) {
-        const t = fromTop ? 1 - y / H : y / H
-        const k = 1 - smooth(reach - 0.14, reach, t)
-        if (k <= 0) continue
-        const x0 = (phi + fake(y / H) - mid) * PX
-        for (let x = Math.floor(x0); x < x0 + 90; x++) h[y * W + x] += k * v.step * 0.5 * smooth(-1, 3, x - x0) * (1 - smooth(10, 90, x - x0))
-        for (let d = 0; d < 9; d++) {
-          ctx.fillStyle = `rgba(0,0,0,${k * v.shadow * Math.exp(-d / 3)})`
-          ctx.fillRect(x0 - d - 1, y, 1, 1)
-        }
+  // Pengecoh. Aturan yang adil: hanya ujung asli yang tepinya utuh dari sisi atas sampai sisi bawah.
+  // Ujung palsu: bentuknya dari pilihan yang sama dan segelap ujung asli, tapi ada bagian kecil yang putus.
+  const FAKES = 7
+  for (let i = 0; i < FAKES; i++) {
+    const phi = 0.95 + (i * (TAU - 1.6)) / (FAKES - 1) + rng.range(-0.14, 0.14)
+    const fake = makeTip(rng.pick(v.tips), height, rng, noise), mid = fake(0.5)
+    const gap = rng.pick([0, 1, rng.range(0.3, 0.7)]), half = gap === 0 || gap === 1 ? rng.range(0.15, 0.22) : rng.range(0.09, 0.13)
+    for (let y = 0; y < H; y++) {
+      const k = smooth(half - 0.05, half + 0.05, Math.abs(y / H - gap))
+      if (k <= 0) continue
+      const x0 = (phi + fake(y / H) - mid) * PX
+      for (let x = Math.floor(x0); x < x0 + 90; x++) h[y * W + x] += k * v.step * 0.5 * smooth(-1, 3, x - x0) * (1 - smooth(10, 90, x - x0))
+      for (let d = 0; d < 9; d++) {
+        ctx.fillStyle = `rgba(0,0,0,${k * v.shadow * Math.exp(-d / 3)})`
+        ctx.fillRect(x0 - d - 1, y, 1, 1)
       }
-    } else if (i < 7) {
-      // Tonjolan lembut dari lapisan di bawahnya, selebar selotip.
-      const w = rng.range(0.01, 0.02) * PX
-      line(phi, 0, 1, rng.range(-0.1, 0.1), 0.012, (y, x0) => {
-        for (let x = Math.floor(x0 - w * 3); x < x0 + w * 3; x++) h[y * W + x] += 0.0035 * Math.exp(-(((x - x0) / w) ** 2))
-      })
-    } else {
-      // Kerutan tajam yang putus di tengah jalan.
-      const y0 = rng() < 0.5 ? 0 : rng.range(0.1, 0.4)
-      const y1 = y0 === 0 ? rng.range(0.4, 0.75) : 1
-      const depth = rng.range(0.002, 0.004)
-      line(phi, y0, y1, rng.range(-0.14, 0.14), 0.025, (y, x0, k) => {
-        for (let x = Math.floor(x0 - 5); x < x0 + 26; x++) {
-          const d = x - x0
-          h[y * W + x] += k * depth * (d < 0 ? smooth(-5, 0, d) : 1 - smooth(0, 26, d))
-        }
-        ctx.fillStyle = `rgba(0,0,0,${0.6 * k * v.shadow})`
-        ctx.fillRect(x0 - 3, y, 3, 1)
-      })
     }
-  })
+  }
+  // Tonjolan lembut dari lapisan di bawahnya, selebar selotip.
+  for (let i = 0; i < 5; i++) {
+    const w = rng.range(0.01, 0.02) * PX
+    line(rng.range(0.7, TAU - 0.5), 0, 1, rng.range(-0.25, 0.25), 0.02, (y, x0) => {
+      for (let x = Math.floor(x0 - w * 3); x < x0 + w * 3; x++) h[y * W + x] += 0.0035 * Math.exp(-(((x - x0) / w) ** 2))
+    })
+  }
+  // Kerutan pendek di mana-mana, termasuk di dekat ujung asli.
+  for (let i = 0; i < 18; i++) {
+    const len = rng.range(0.18, 0.6), y0 = rng.range(0, 1 - len)
+    const depth = rng.range(0.0015, 0.0035)
+    line(rng.range(0.7, TAU - 0.35), y0, y0 + len, rng.range(-0.22, 0.22), 0.03, (y, x0, k) => {
+      for (let x = Math.floor(x0 - 5); x < x0 + 26; x++) {
+        const d = x - x0
+        h[y * W + x] += k * depth * (d < 0 ? smooth(-5, 0, d) : 1 - smooth(0, 26, d))
+      }
+      ctx.fillStyle = `rgba(0,0,0,${0.7 * k * v.shadow})`
+      ctx.fillRect(x0 - 3, y, 3, 1)
+    })
+  }
 
   // Goresan tipis memanjang, searah putaran.
   for (let i = 0; i < 26; i++) {
@@ -392,7 +388,7 @@ export function createTape(seed) {
   add(coreGeo, coreMat)
 
   // Lidah: dihitung ulang tiap kali sudut kelupasnya berubah.
-  const COLS = 72
+  const COLS = 110
   const flap = gridGeometry(COLS, R)
   const under = gridGeometry(COLS, R)
   const rim = gridGeometry(2 * COLS + R, 1) // tepi: sisi bawah -> ujung -> sisi atas
@@ -414,9 +410,24 @@ export function createTape(seed) {
   const lineMesh = add(line, lineMat)
   lineMesh.castShadow = lineMesh.receiveShadow = false
 
-  const STEPS = 250
+  const STEPS = 400
   const curve = new Float32Array((STEPS + 1) * 4) // x, z, nx, nz per phi
-  function setPeel(peel) {
+  // Bekas robekan: seberapa mencong tarikan saat tiap titik phi lepas dari gulungan.
+  const torn = new Float32Array(STEPS + 1)
+  let tornTo = 0
+  function recordTear(peel, skew) {
+    const end = Math.min(STEPS, Math.floor((peel / FLAP) * STEPS))
+    while (tornTo <= end) torn[tornTo++] = skew
+  }
+  // Tarikan mencong ke atas merobek tepi bawah, dan sebaliknya. Hasil: batas bawah dan atas selotip (0..1).
+  const tornEdge = (phi, peel, side) => {
+    const skew = torn[Math.round(clamp(phi / FLAP, 0, 1) * STEPS)] * side
+    if (skew <= 0.12 || phi >= peel) return 0
+    const jag = 1 + 0.16 * noise(phi * 24, side * 7) + 0.1 * noise(phi * 70, side * 13)
+    return Math.min(0.62, (skew - 0.12) * 0.55 * jag) * smooth(0, 0.12, peel - phi)
+  }
+  // peel: panjang yang lepas. curl: 1 = lurus, lebih dari 1 = melenting keluar. skew: mencong ke atas/bawah.
+  function setPeel(peel, curl = 2.1, skew = 0) {
     underMesh.visible = peel > 0
     lineMat.opacity = Math.max(0, 1 - peel * 3)
     const d = FLAP / STEPS
@@ -429,7 +440,7 @@ export function createTape(seed) {
       } else {
         // Lepas dari gulungan: lengkung berubah halus dari menempel menjadi melenting keluar.
         x += -Math.sin(a) * d; z += Math.cos(a) * d
-        a += d * (1 - 2.1 * smooth(0, 0.3, peel - phi))
+        a += d * (1 - curl * smooth(0, 0.3, peel - phi))
       }
       curve.set([x, z, Math.cos(a), Math.sin(a)], i * 4)
     }
@@ -439,13 +450,15 @@ export function createTape(seed) {
     }
     const put = (g, k, phi, j, down) => {
       const nx = at(phi, 2), nz = at(phi, 3), o = -rowDrop[j] - (down ? thick : 0), t = rowTilt[j], l = Math.hypot(1, t)
-      g.attributes.position.setXYZ(k, at(phi, 0) + nx * o, rowY[j], at(phi, 1) + nz * o)
+      const free = Math.max(0, peel - phi)
+      const lo = tornEdge(phi, peel, 1), v = lo + (1 - tornEdge(phi, peel, -1) - lo) * rowV[j]
+      if (g === flap) g.attributes.uv.setXY(k, phi / PHI_MAX, v)
+      g.attributes.position.setXYZ(k, at(phi, 0) + nx * o, (v - 0.5) * height + (skew * free * free) / (free + 0.4), at(phi, 1) + nz * o)
       return [nx / l, t / l, nz / l]
     }
     for (let i = 0, k = 0; i <= COLS; i++) for (let j = 0; j <= R; j++, k++) {
       const phi = rowTip[j] + (FLAP - rowTip[j]) * (i / COLS) ** 1.4
       flap.attributes.normal.setXYZ(k, ...put(flap, k, phi, j, false))
-      flap.attributes.uv.setXY(k, phi / PHI_MAX, rowV[j])
       under.attributes.normal.setXYZ(k, ...put(under, k, phi, j, true))
     }
     for (let i = 0; i <= 2 * COLS + R; i++) {
@@ -461,7 +474,13 @@ export function createTape(seed) {
   }
   setPeel(0)
 
+  // Arah mencong saat ditarik, 0..1 sepanjang tarikan. Tanpa koreksi, tarikannya pasti berantakan. Ikut seed supaya tantangan antar teman adil.
+  const f1 = rng.range(0.5, 0.65), f2 = rng.range(1.5, 2), p1 = rng.range(0, TAU), p2 = rng.range(0, TAU)
+  const drift = (len) => smooth(0, 0.18, len) *
+    (1.1 * Math.sin(len * TAU * f1 + p1) + 0.2 * Math.sin(len * TAU * f2 + p2))
+
   return {
+    drift, recordTear,
     seed, variant, group, setPeel,
     halfHeight: (height / 2 + lip) * size,
     radius: size,

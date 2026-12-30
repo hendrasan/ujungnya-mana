@@ -41,6 +41,8 @@ export const thud = play((t) => { tone(t, 0.16, 150, 55, 0.5); burst(t, 0.08, 50
 export const wrong = play((t) => { tone(t, 0.12, 210, 120, 0.25); tone(t + 0.11, 0.18, 150, 85, 0.25) })
 // "Sreeet": rentetan sobekan pendek yang makin rapat dan makin tinggi.
 export const rip = play((t) => {
-  for (let s = 0; s < 0.75; s += 0.011) burst(t + s, 0.03, 1500 + s * 3200 + Math.random() * 900, 0.9, 0.16 + Math.random() * 0.2)
-  tone(t + 0.72, 0.35, 660, 990, 0.12)
+  for (let s = 0; s < 0.3; s += 0.011) burst(t + s, 0.03, 1500 + s * 3200 + Math.random() * 900, 0.9, 0.16 + Math.random() * 0.2)
 })
+// Satu "kresek" pendek, dipanggil berulang selama selotip ditarik.
+export const crackle = play((t, len) => burst(t, 0.035, 1400 + len * 2200 + Math.random() * 900, 0.9, 0.14 + Math.random() * 0.2))
+export const done = play((t) => { tone(t, 0.14, 660, 670, 0.14); tone(t + 0.12, 0.35, 990, 1000, 0.14) })

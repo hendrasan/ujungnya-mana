@@ -120,7 +120,7 @@ export function createStage(canvas) {
   }
 
   function setLift(y) {
-    contact.material.opacity = lerp(0.62, 0.1, Math.min(1, y / 2))
+    contact.material.opacity = lerp(0.62, 0.08, Math.min(1, y / 0.7))
   }
 
   resize()

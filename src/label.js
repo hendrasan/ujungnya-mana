@@ -4,14 +4,16 @@ const INK = '#171614'
 export const LABEL_W = 1000, LABEL_H = 640
 
 const RANKS = [
-  [5, 'Kuku Dewa', 'Selotip takut sama kamu.'],
-  [9, 'Tukang Paket Senior', 'Seratus paket sehari, aman.'],
-  [15, 'Admin Olshop', 'Cepat, tapi sempat ragu.'],
-  [22, 'Anak Kos Biasa', 'Ketemu juga, akhirnya.'],
-  [35, 'Butuh Kacamata', 'Tadi sudah lewat dua kali, lho.'],
-  [Infinity, 'Beli Baru Aja', 'Selotipnya keburu kering.'],
+  [850, 'Kuku Dewa', 'Selotip takut sama kamu.'],
+  [700, 'Tukang Paket Senior', 'Seratus paket sehari, aman.'],
+  [550, 'Admin Olshop', 'Lumayan, paketnya sampai kok.'],
+  [400, 'Anak Kos Biasa', 'Yang penting nempel.'],
+  [250, 'Butuh Kacamata', 'Tadi sudah lewat dua kali, lho.'],
+  [0, 'Beli Baru Aja', 'Selotipnya keburu kering.'],
 ]
-export const rankFor = (sec) => RANKS.find(([max]) => sec < max)
+export const rankFor = (score) => RANKS.find(([min]) => score >= min)
+// Dua faktor, masing-masing 500 poin. Poin kecepatan jadi separuh tiap 12 detik setelah 3 detik pertama.
+export const scoreFor = (ms, neat) => Math.round(500 * 2 ** (-Math.max(0, ms / 1000 - 3) / 12) + 5 * neat)
 export const fmt = (ms) => (ms / 1000).toFixed(2).replace('.', ',')
 
 function text(ctx, s, x, y, { size, weight = 500, width = 'normal', align = 'left', max }) {
@@ -26,7 +28,7 @@ export function drawLabel(result) {
   const c = document.createElement('canvas')
   c.width = LABEL_W; c.height = LABEL_H
   const ctx = c.getContext('2d')
-  const [, rank, quip] = rankFor(result.ms / 1000)
+  const [, rank, quip] = rankFor(result.score)
   const L = 44, R = LABEL_W - 44
 
   ctx.fillStyle = '#fdfcf8'
@@ -39,18 +41,15 @@ export function drawLabel(result) {
   text(ctx, result.tapeName, R, 82, { size: 32, weight: 600, align: 'right' })
   rule(112)
 
-  // Waktu.
-  const time = fmt(result.ms), size = time.length > 5 ? 200 : 250
-  const w = text(ctx, time, L - 8, 328, { size, weight: 850 })
-  text(ctx, 'detik', L + w + 14, 328, { size: 54, weight: 650 })
+  const w = text(ctx, String(result.score), L - 8, 328, { size: 250, weight: 850 })
+  text(ctx, 'poin', L + w + 14, 328, { size: 54, weight: 650 })
   rule(392)
 
   text(ctx, rank, L, 456, { size: 50, weight: 800 })
-  text(ctx, quip, L, 500, { size: 30, max: 560 })
-  const miss = result.misses ? `Salah tap ${result.misses}×, kena +${result.misses * 2} detik` : 'Tanpa salah tap'
-  text(ctx, miss, L, 556, { size: 30, weight: 600 })
-  if (result.versus) text(ctx, result.versus, L, 598, { size: 30, weight: 600 })
-
+  text(ctx, result.versus ?? quip, L, 500, { size: 30, max: 575 })
+  const slip = result.misses ? ` (salah tap ${result.misses}×)` : ''
+  text(ctx, `Nemu ujung: ${fmt(result.ms)} detik${slip}`, L, 550, { size: 30, weight: 600, max: 575 })
+  text(ctx, `Tarikan: ${result.neat}% rapi`, L, 590, { size: 30, weight: 600 })
   // Barcode dari nomor seed.
   let x = 640, bits = result.seed * 2654435761
   while (x < R - 8) {
