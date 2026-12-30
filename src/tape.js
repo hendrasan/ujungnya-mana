@@ -29,17 +29,32 @@ function makeNoise(rng) {
 }
 
 // Bentuk ujung: seberapa jauh tepinya mundur dari phi = 0 pada tinggi v (0..1).
-function makeTip(kind, rng, noise) {
-  const dir = rng() < 0.5 ? 1 : -1
-  const slant = kind === 'miring' ? rng.range(0.1, 0.2) : rng.range(0, 0.02)
+// Hasilnya selalu mulai dari 0 dan paling jauh TIP_MAX.
+const TIP_MAX = 0.55
+function makeTip(kind, height, rng, noise) {
   const off = rng.range(0, 200)
-  return (v) => {
-    let x = slant * (dir > 0 ? v : 1 - v)
+  const sign = () => (rng() < 0.5 ? 1 : -1)
+  // Kemiringan dalam derajat. Hampir semua bentuk bisa ikut miring, bukan cuma "miring".
+  const deg = kind === 'lurus' ? rng.range(0, 4) : kind === 'miring' ? rng.range(16, 32) : rng() < 0.6 ? rng.range(6, 22) : rng.range(0, 6)
+  const slant = Math.tan((deg * Math.PI) / 180) * height * sign()
+  const bend = rng.range(0.1, 0.2) * height * sign()
+  const corner = rng.range(0.35, 0.6), cut = rng.range(0.2, 0.3) * height, flip = rng() < 0.5
+  const shape = (v) => {
+    const c = v * 2 - 1
+    let x = slant * v
     if (kind === 'gerigi') x += 0.026 * Math.abs(((v * 16) % 2) - 1)
-    if (kind === 'robek') x += 0.03 * (1 + noise(v * 7, off)) + 0.008 * (1 + noise(v * 31, off + 9))
-    if (kind === 'melar') x += 0.07 * Math.pow(Math.abs(v - 0.5) * 2, 3)
+    if (kind === 'robek') x += 0.05 * noise(v * 5, off) + 0.03 * noise(v * 11, off + 5) + 0.008 * noise(v * 31, off + 9)
+    if (kind === 'melar') x += 0.09 * Math.abs(c) ** 3
+    if (kind === 'lengkung') x += bend * (1 - c * c)
+    if (kind === 'ombak') x += bend * 0.6 * Math.sin(v * TAU + off)
+    if (kind === 'lancip') x += bend * 1.4 * Math.abs(c)
+    if (kind === 'cuil') x += cut * Math.max(0, ((flip ? v : 1 - v) - (1 - corner)) / corner)
     return x
   }
+  let lo = Infinity, hi = -Infinity
+  for (let i = 0; i <= 200; i++) { const x = shape(i / 200); lo = Math.min(lo, x); hi = Math.max(hi, x) }
+  const scale = Math.min(1, TIP_MAX / (hi - lo))
+  return (v) => Math.max(0, (shape(v) - lo) * scale)
 }
 
 function paintPrint(ctx, v, W, H) {
@@ -96,7 +111,7 @@ function paintPrint(ctx, v, W, H) {
   }
 }
 
-function paintSurface(v, color, height, tipKind, rng, noise) {
+function paintSurface(v, color, height, rng, noise) {
   const W = TEX_W, H = Math.round(height * PX)
   const canvas = document.createElement('canvas')
   canvas.width = W; canvas.height = H
@@ -145,26 +160,26 @@ function paintSurface(v, color, height, tipKind, rng, noise) {
 
   // Pengecoh, semuanya jauh dari ujung asli. Aturan yang adil: hanya ujung asli yang
   // tepinya tajam dan utuh dari sisi atas sampai sisi bawah.
-  const COUNT = 10
-  const spots = Array.from({ length: COUNT }, (_, i) => 0.5 + (i * (TAU - 1)) / (COUNT - 1) + rng.range(-0.12, 0.12))
+  const COUNT = 11
+  const spots = Array.from({ length: COUNT }, (_, i) => 0.95 + (i * (TAU - 1.6)) / (COUNT - 1) + rng.range(-0.12, 0.12))
   spots.sort(() => rng() - 0.5)
   spots.forEach((phi, i) => {
-    if (i < 3) {
-      // Ujung palsu: bentuk dan gelapnya sama dengan ujung asli, tapi hilang sebelum sampai ke satu sisi.
-      const fake = makeTip(tipKind, rng, noise)
+    if (i < 4) {
+      // Ujung palsu: bentuknya dari pilihan yang sama dan segelap ujung asli, tapi hilang sebelum sampai ke satu sisi.
+      const fake = makeTip(rng.pick(v.tips), height, rng, noise), mid = fake(0.5)
       const reach = rng.range(0.68, 0.84), fromTop = rng() < 0.5
       for (let y = 0; y < H; y++) {
         const t = fromTop ? 1 - y / H : y / H
         const k = 1 - smooth(reach - 0.14, reach, t)
         if (k <= 0) continue
-        const x0 = (phi + fake(y / H)) * PX
+        const x0 = (phi + fake(y / H) - mid) * PX
         for (let x = Math.floor(x0); x < x0 + 90; x++) h[y * W + x] += k * v.step * 0.5 * smooth(-1, 3, x - x0) * (1 - smooth(10, 90, x - x0))
         for (let d = 0; d < 9; d++) {
           ctx.fillStyle = `rgba(0,0,0,${k * v.shadow * Math.exp(-d / 3)})`
           ctx.fillRect(x0 - d - 1, y, 1, 1)
         }
       }
-    } else if (i < 6) {
+    } else if (i < 7) {
       // Tonjolan lembut dari lapisan di bawahnya, selebar selotip.
       const w = rng.range(0.01, 0.02) * PX
       line(phi, 0, 1, rng.range(-0.1, 0.1), 0.012, (y, x0) => {
@@ -280,8 +295,7 @@ export function createTape(seed) {
   const height = rng.range(...variant.height)
   const coreR = rng.range(...variant.coreR)
   const size = rng.range(...variant.size)
-  const tipKind = rng.pick(variant.tips)
-  const tip = makeTip(tipKind, rng, noise)
+  const tip = makeTip(rng.pick(variant.tips), height, rng, noise)
   const thick = variant.step
   const radius = (phi) => 1 - (thick * phi) / TAU
 
@@ -296,7 +310,7 @@ export function createTape(seed) {
     return m
   }
 
-  const { map, normalMap } = paintSurface(variant, color, height, tipKind, rng, noise)
+  const { map, normalMap } = paintSurface(variant, color, height, rng, noise)
   const sideMap = paintSide(color, rng)
   const coreMap = paintCardboard(variant.core, rng)
   ;[map, normalMap, sideMap, coreMap].forEach(keep)
