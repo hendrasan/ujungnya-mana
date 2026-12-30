@@ -3,15 +3,25 @@ const FONT = '"Archivo Variable", sans-serif'
 const INK = '#171614'
 export const LABEL_W = 1000, LABEL_H = 640
 
+// Baris: cepat (< 10 detik), sedang (<= 25 detik), lambat. Kolom: rapi (>= 85%), sedang (>= 50%), berantakan.
 const RANKS = [
-  [850, 'Kuku Dewa', 'Selotip takut sama kamu.'],
-  [700, 'Tukang Paket Senior', 'Seratus paket sehari, aman.'],
-  [550, 'Admin Olshop', 'Lumayan, paketnya sampai kok.'],
-  [400, 'Anak Kos Biasa', 'Yang penting nempel.'],
-  [250, 'Butuh Kacamata', 'Tadi sudah lewat dua kali, lho.'],
-  [0, 'Beli Baru Aja', 'Selotipnya keburu kering.'],
+  [
+    ['Kuku Dewa', 'Selotip takut sama kamu.'],
+    ['Kurir Kejar Target', 'Cepat dulu, rapi belakangan.'],
+    ['Tangan Hulk', 'Nemunya cepat, nariknya emosi.'],
+  ],
+  [
+    ['Tukang Paket Senior', 'Seratus paket sehari, aman.'],
+    ['Admin Olshop', 'Lumayan lah, yang penting paketnya sampai.'],
+    ['Anak Kos Biasa', 'Miring dikit, asal nempel.'],
+  ],
+  [
+    ['Ahli Bungkus Kado', 'Lama, tapi rapi.'],
+    ['Tim Muter-Muter', 'Ujungnya dilewatin terus, untung ketemu.'],
+    ['Korban Selotip', 'Nyarinya lama, pas ditarik malah sobek.'],
+  ],
 ]
-export const rankFor = (score) => RANKS.find(([min]) => score >= min)
+export const rankFor = ({ ms, neat }) => RANKS[ms < 10000 ? 0 : ms <= 25000 ? 1 : 2][neat >= 85 ? 0 : neat >= 50 ? 1 : 2]
 // Dua faktor, masing-masing 500 poin. Poin kecepatan jadi separuh tiap 12 detik setelah 3 detik pertama.
 export const scoreFor = (ms, neat) => Math.round(500 * 2 ** (-Math.max(0, ms / 1000 - 3) / 12) + 5 * neat)
 export const fmt = (ms) => (ms / 1000).toFixed(2).replace('.', ',')
@@ -28,7 +38,7 @@ export function drawLabel(result) {
   const c = document.createElement('canvas')
   c.width = LABEL_W; c.height = LABEL_H
   const ctx = c.getContext('2d')
-  const [, rank, quip] = rankFor(result.score)
+  const [rank, quip] = rankFor(result)
   const L = 44, R = LABEL_W - 44
 
   ctx.fillStyle = '#fdfcf8'

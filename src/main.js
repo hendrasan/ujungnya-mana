@@ -220,7 +220,7 @@ function win() {
 
 function showResult() {
   const label = drawLabel(result)
-  const [, rank, quip] = rankFor(result.score)
+  const [rank, quip] = rankFor(result)
   label.setAttribute('role', 'img')
   label.setAttribute('aria-label', `${result.tapeName}: ${result.score} poin. Nemu ujung ${fmt(result.ms)} detik, tarikan ${result.neat}% rapi. ${rank}. ${quip} ${result.versus ?? ''}`)
   $('label').replaceChildren(label)
@@ -237,7 +237,7 @@ function showResult() {
 }
 
 // ---------- Share ----------
-const shareText = () => `${result.score} poin! Nemu ujung ${result.tapeName.toLowerCase()} dalam ${fmt(result.ms)} detik, tarikan ${result.neat}% rapi. Gelar: ${rankFor(result.score)[1]}. Coba kalahin:`
+const shareText = () => `${result.score} poin! Nemu ujung ${result.tapeName.toLowerCase()} dalam ${fmt(result.ms)} detik, tarikan ${result.neat}% rapi. Gelar: ${rankFor(result)[0]}. Coba kalahin:`
 
 function flash(btn, msg) {
   const old = btn.dataset.text ??= btn.textContent

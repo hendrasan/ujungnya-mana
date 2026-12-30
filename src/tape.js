@@ -35,13 +35,14 @@ function makeTip(kind, height, rng, noise) {
   const off = rng.range(0, 200)
   const sign = () => (rng() < 0.5 ? 1 : -1)
   // Kemiringan dalam derajat. Hampir semua bentuk bisa ikut miring, bukan cuma "miring".
-  const deg = kind === 'lurus' ? rng.range(0, 4) : kind === 'miring' ? rng.range(16, 32) : rng() < 0.6 ? rng.range(6, 22) : rng.range(0, 6)
+  const deg = kind === 'lurus' ? rng.range(2, 10) : kind === 'miring' ? rng.range(16, 32) : rng() < 0.6 ? rng.range(6, 22) : rng.range(0, 6)
   const slant = Math.tan((deg * Math.PI) / 180) * height * sign()
   const bend = rng.range(0.1, 0.2) * height * sign()
   const corner = rng.range(0.35, 0.6), cut = rng.range(0.2, 0.3) * height, flip = rng() < 0.5
   const shape = (v) => {
     const c = v * 2 - 1
-    let x = slant * v
+    // Tidak ada potongan yang benar-benar lurus: tepinya selalu sedikit goyang.
+    let x = slant * v + 0.022 * noise(v * 4, off + 20) + 0.009 * noise(v * 14, off + 30)
     if (kind === 'gerigi') x += 0.026 * Math.abs(((v * 16) % 2) - 1)
     if (kind === 'robek') x += 0.05 * noise(v * 5, off) + 0.03 * noise(v * 11, off + 5) + 0.008 * noise(v * 31, off + 9)
     if (kind === 'melar') x += 0.09 * Math.abs(c) ** 3
@@ -57,10 +58,16 @@ function makeTip(kind, height, rng, noise) {
   return (v) => Math.max(0, (shape(v) - lo) * scale)
 }
 
+// Seberapa jelas garis ujung di tiap tinggi v: di beberapa bagian hampir menyatu dengan selotip.
+function makeWear(rng, noise) {
+  const off = rng.range(0, 200)
+  return (v) => 0.22 + 0.78 * smooth(-0.35, 0.45, noise(v * 5, off))
+}
+
 function paintPrint(ctx, v, W, H) {
   if (v.print === 'garis') {
     // Panjang motif hampir pas dengan keliling, jadi motif di ujung cuma meleset sedikit.
-    const tile = (TAU / 12.06) * PX
+    const tile = (TAU / 12.03) * PX
     ctx.fillStyle = v.ink
     for (let x = -H - tile; x < W + tile; x += tile) {
       ctx.beginPath()
@@ -111,7 +118,7 @@ function paintPrint(ctx, v, W, H) {
   }
 }
 
-function paintSurface(v, color, height, rng, noise) {
+function paintSurface(v, color, height, tip, rng, noise) {
   const W = TEX_W, H = Math.round(height * PX)
   const canvas = document.createElement('canvas')
   canvas.width = W; canvas.height = H
@@ -161,12 +168,14 @@ function paintSurface(v, color, height, rng, noise) {
   // Pengecoh. Aturan yang adil: hanya ujung asli yang tepinya utuh dari sisi atas sampai sisi bawah.
   // Ujung palsu: bentuknya dari pilihan yang sama dan segelap ujung asli, tapi ada bagian kecil yang putus.
   const FAKES = 7
+  const edges = [tip] // letak semua garis, asli dan palsu
   for (let i = 0; i < FAKES; i++) {
     const phi = 0.95 + (i * (TAU - 1.6)) / (FAKES - 1) + rng.range(-0.14, 0.14)
-    const fake = makeTip(rng.pick(v.tips), height, rng, noise), mid = fake(0.5)
+    const fake = makeTip(rng.pick(v.tips), height, rng, noise), mid = fake(0.5), wear = makeWear(rng, noise)
+    edges.push((t) => phi + fake(t) - mid)
     const gap = rng.pick([0, 1, rng.range(0.3, 0.7)]), half = gap === 0 || gap === 1 ? rng.range(0.15, 0.22) : rng.range(0.09, 0.13)
     for (let y = 0; y < H; y++) {
-      const k = smooth(half - 0.05, half + 0.05, Math.abs(y / H - gap))
+      const k = smooth(half - 0.05, half + 0.05, Math.abs(y / H - gap)) * wear(y / H)
       if (k <= 0) continue
       const x0 = (phi + fake(y / H) - mid) * PX
       for (let x = Math.floor(x0); x < x0 + 90; x++) h[y * W + x] += k * v.step * 0.5 * smooth(-1, 3, x - x0) * (1 - smooth(10, 90, x - x0))
@@ -183,17 +192,24 @@ function paintSurface(v, color, height, rng, noise) {
       for (let x = Math.floor(x0 - w * 3); x < x0 + w * 3; x++) h[y * W + x] += 0.0035 * Math.exp(-(((x - x0) / w) ** 2))
     })
   }
-  // Kerutan pendek di mana-mana, termasuk di dekat ujung asli.
-  for (let i = 0; i < 18; i++) {
-    const len = rng.range(0.18, 0.6), y0 = rng.range(0, 1 - len)
-    const depth = rng.range(0.0015, 0.0035)
-    line(rng.range(0.7, TAU - 0.35), y0, y0 + len, rng.range(-0.22, 0.22), 0.03, (y, x0, k) => {
-      for (let x = Math.floor(x0 - 5); x < x0 + 26; x++) {
-        const d = x - x0
-        h[y * W + x] += k * depth * (d < 0 ? smooth(-5, 0, d) : 1 - smooth(0, 26, d))
+  // Kerutan pendek. Tiap garis, asli maupun palsu, dilintasi 2-4 kerutan supaya tersamar dengan cara yang sama.
+  const creases = edges.flatMap((edge) => Array.from({ length: 2 + Math.floor(rng() * 3) }, () => edge))
+  for (let i = 0; i < 6; i++) creases.push(null) // sisanya di tempat acak
+  for (const edge of creases) {
+    const len = rng.range(0.18, 0.5), y0 = rng.range(0, 1 - len)
+    const depth = rng.range(0.0012, 0.003)
+    const phi = edge ? edge(y0 + len / 2) + rng.range(-0.08, 0.08) : rng.range(0.7, TAU - 0.35)
+    const slant = rng.range(0.06, 0.36) * (rng() < 0.5 ? 1 : -1)
+    line(phi, y0, y0 + len, slant, 0.03, (y, at, k) => {
+      // Di sekitar ujung ada dua lapis: lidahnya sendiri dan lapisan di bawahnya, satu putaran kemudian.
+      for (const x0 of edge === tip ? [at, at + TAU * PX] : [at]) {
+        for (let x = Math.max(0, Math.floor(x0 - 5)); x < x0 + 26; x++) {
+          const d = x - x0
+          h[y * W + x] += k * depth * (d < 0 ? smooth(-5, 0, d) : 1 - smooth(0, 26, d))
+        }
+        ctx.fillStyle = `rgba(0,0,0,${0.8 * k * v.shadow})`
+        ctx.fillRect(x0 - 3, y, 3, 1)
       }
-      ctx.fillStyle = `rgba(0,0,0,${0.7 * k * v.shadow})`
-      ctx.fillRect(x0 - 3, y, 3, 1)
     })
   }
 
@@ -306,7 +322,7 @@ export function createTape(seed) {
     return m
   }
 
-  const { map, normalMap } = paintSurface(variant, color, height, rng, noise)
+  const { map, normalMap } = paintSurface(variant, color, height, tip, rng, noise)
   const sideMap = paintSide(color, rng)
   const coreMap = paintCardboard(variant.core, rng)
   ;[map, normalMap, sideMap, coreMap].forEach(keep)
@@ -320,7 +336,7 @@ export function createTape(seed) {
   const underMat = keep(new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(color).lerp(new THREE.Color('#fff'), 0.22), roughness: 0.35, side: THREE.BackSide,
   }))
-  const edgeMat = keep(new THREE.MeshStandardMaterial({ color: new THREE.Color(color).multiplyScalar(0.8), roughness: 0.6, side: THREE.DoubleSide }))
+  const edgeMat = keep(new THREE.MeshStandardMaterial({ color: new THREE.Color(color).multiplyScalar(0.94), roughness: 0.6, side: THREE.DoubleSide }))
 
   // Objek "transparent" tidak ikut terlihat menembus selotip bening, jadi posisi ujungnya tidak bocor dari belakang.
   if (variant.clear) underMat.transparent = edgeMat.transparent = true
@@ -399,12 +415,13 @@ export function createTape(seed) {
 
   // Garis bayangan di depan tepi ujung. Mesh terpisah supaya hilang saat ujungnya terkelupas.
   const line = gridGeometry(6, R)
+  const wear = makeWear(rng, noise)
   const lineColor = new THREE.BufferAttribute(new Float32Array(7 * (R + 1) * 4), 4)
   line.setAttribute('color', lineColor)
   for (let i = 0, k = 0; i <= 6; i++) for (let j = 0; j <= R; j++, k++) {
     const gap = 0.02 * (1 - i / 6), phi = TAU + rowTip[j] - gap, r = radius(phi) - rowDrop[j] + 0.0008
     line.attributes.position.setXYZ(k, Math.cos(phi) * r, rowY[j], -Math.sin(phi) * r)
-    lineColor.setXYZW(k, 0, 0, 0, i === 0 ? 0 : variant.shadow * Math.exp(-gap / 0.0055))
+    lineColor.setXYZW(k, 0, 0, 0, i === 0 ? 0 : variant.shadow * wear(rowV[j]) * Math.exp(-gap / 0.0055))
   }
   const lineMat = keep(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }))
   const lineMesh = add(line, lineMat)
